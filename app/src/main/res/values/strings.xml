@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">CloudDock</string>
+    <string name="notification_channel_servers">文件服务器</string>
+    <string name="notification_channel_servers_description">保持文件共享服务在后台运行</string>
+    <string name="notification_preparing">CloudDock 正在准备</string>
+    <string name="notification_syncing">正在同步服务器状态</string>
+    <plurals name="notification_running_count">
+        <item quantity="other">%d 项文件服务正在运行</item>
+    </plurals>
+</resources>

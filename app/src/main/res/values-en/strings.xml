@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CloudDock</string>
+    <string name="notification_channel_servers">File servers</string>
+    <string name="notification_channel_servers_description">Keep file sharing services running in the background</string>
+    <string name="notification_preparing">CloudDock is preparing</string>
+    <string name="notification_syncing">Synchronizing server status</string>
+    <plurals name="notification_running_count">
+        <item quantity="one">%d file service is running</item>
+        <item quantity="other">%d file services are running</item>
+    </plurals>
+</resources>
