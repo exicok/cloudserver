@@ -2,13 +2,10 @@ package com.example.cloudserver.domain.model
 
 enum class ProtocolType(val title: String, val defaultPort: Int) {
     WEBDAV("WebDAV", 8080),
-    FTP("FTP", 21),
-    SMB("SMB", 4450)
+    FTP("FTP", 21)
 }
 
 enum class ServerState { STOPPED, STARTING, RUNNING, ERROR }
-
-enum class FtpIsolationMode { BUILTIN, CHROOT, PROOT }
 
 data class ServerConfig(
     val protocol: ProtocolType,
@@ -22,10 +19,7 @@ data class ServerConfig(
     val readOnly: Boolean = false,
     val allowAnonymous: Boolean = false,
     val startOnBoot: Boolean = false,
-    val tlsEnabled: Boolean = false,
-    val ftpIsolationMode: FtpIsolationMode = FtpIsolationMode.BUILTIN,
-    val prootExecutable: String = "/data/local/tmp/proot",
-    val ftpDaemonExecutable: String = "/bin/busybox"
+    val tlsEnabled: Boolean = false
 )
 
 data class ServerRuntime(

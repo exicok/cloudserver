@@ -14,7 +14,6 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.cloudserver.domain.model.ProtocolType
 import com.example.cloudserver.domain.model.ServerConfig
-import com.example.cloudserver.domain.model.FtpIsolationMode
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "server_configs")
@@ -37,11 +36,11 @@ data class ServerConfigEntity(
 ) {
     fun toDomain() = ServerConfig(
         protocol = ProtocolType.valueOf(protocol), enabled = enabled, port = port,
-        displayName = displayName, rootUri = rootUri, useRootAccess = useRootAccess, username = username,
+        displayName = displayName, rootUri = rootUri,
+        useRootAccess = useRootAccess,
+        username = username,
         password = password, readOnly = readOnly, allowAnonymous = allowAnonymous,
-        startOnBoot = startOnBoot, tlsEnabled = tlsEnabled,
-        ftpIsolationMode = runCatching { FtpIsolationMode.valueOf(ftpIsolationMode) }.getOrDefault(FtpIsolationMode.BUILTIN),
-        prootExecutable = prootExecutable, ftpDaemonExecutable = ftpDaemonExecutable
+        startOnBoot = startOnBoot, tlsEnabled = tlsEnabled
     )
 
     companion object {
@@ -51,9 +50,9 @@ data class ServerConfigEntity(
             username = config.username, password = config.password,
             readOnly = config.readOnly, allowAnonymous = config.allowAnonymous,
             startOnBoot = config.startOnBoot, tlsEnabled = config.tlsEnabled,
-            ftpIsolationMode = config.ftpIsolationMode.name,
-            prootExecutable = config.prootExecutable,
-            ftpDaemonExecutable = config.ftpDaemonExecutable
+            ftpIsolationMode = "BUILTIN",
+            prootExecutable = "/data/local/tmp/proot",
+            ftpDaemonExecutable = "/bin/busybox"
         )
     }
 }
@@ -73,7 +72,7 @@ interface ServerConfigDao {
     suspend fun insertDefaults(configs: List<ServerConfigEntity>)
 }
 
-@Database(entities = [ServerConfigEntity::class], version = 3, exportSchema = false)
+@Database(entities = [ServerConfigEntity::class], version = 5, exportSchema = false)
 abstract class ServerDatabase : RoomDatabase() {
     abstract fun serverConfigDao(): ServerConfigDao
 
@@ -85,7 +84,7 @@ abstract class ServerDatabase : RoomDatabase() {
                 context.applicationContext,
                 ServerDatabase::class.java,
                 "cloud_dock.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
         }
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -100,6 +99,18 @@ abstract class ServerDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE server_configs ADD COLUMN ftpIsolationMode TEXT NOT NULL DEFAULT 'BUILTIN'")
                 db.execSQL("ALTER TABLE server_configs ADD COLUMN prootExecutable TEXT NOT NULL DEFAULT '/data/local/tmp/proot'")
                 db.execSQL("ALTER TABLE server_configs ADD COLUMN ftpDaemonExecutable TEXT NOT NULL DEFAULT '/bin/busybox'")
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM server_configs WHERE protocol = 'SMB'")
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM server_configs WHERE protocol = 'SMB'")
             }
         }
     }

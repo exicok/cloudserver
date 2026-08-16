@@ -13,7 +13,8 @@ class ServerRepository private constructor(context: Context) : ServerConfigRepos
     private val dao = ServerDatabase.get(context).serverConfigDao()
 
     override val configs: Flow<List<ServerConfig>> = dao.observeAll().map { rows ->
-        val stored = rows.associate { it.protocol to it.toDomain() }
+        val supported = ProtocolType.entries.mapTo(mutableSetOf()) { it.name }
+        val stored = rows.filter { it.protocol in supported }.associate { it.protocol to it.toDomain() }
         ProtocolType.entries.map { stored[it.name] ?: ServerConfig(it) }
     }
 
@@ -21,8 +22,13 @@ class ServerRepository private constructor(context: Context) : ServerConfigRepos
         dao.insertDefaults(ProtocolType.entries.map { ServerConfigEntity.from(ServerConfig(it)) })
     }
 
-    override suspend fun save(config: ServerConfig) = dao.upsert(ServerConfigEntity.from(config))
-    override suspend fun getAll(): List<ServerConfig> = dao.getAll().map { it.toDomain() }
+    override suspend fun save(config: ServerConfig) =
+        dao.upsert(ServerConfigEntity.from(config))
+
+    override suspend fun getAll(): List<ServerConfig> {
+        val supported = ProtocolType.entries.mapTo(mutableSetOf()) { it.name }
+        return dao.getAll().filter { it.protocol in supported }.map { it.toDomain() }
+    }
 
     companion object {
         @Volatile private var instance: ServerRepository? = null

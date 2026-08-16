@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,15 +26,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -114,7 +114,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.cloudserver.domain.model.ProtocolType
 import com.example.cloudserver.domain.model.LogLevel
-import com.example.cloudserver.domain.model.FtpIsolationMode
 import com.example.cloudserver.domain.model.ServerLog
 import com.example.cloudserver.domain.model.ServerConfig
 import com.example.cloudserver.domain.model.ServerSnapshot
@@ -138,6 +137,8 @@ private data class DeviceAddress(
     val isIpv6: Boolean
 )
 
+private val DockContentClearance = 92.dp
+
 private fun tr(zh: String, en: String): String =
     if (android.os.LocaleList.getAdjustedDefault()[0].language.startsWith("zh")) zh else en
 
@@ -145,7 +146,6 @@ private fun dockDestinations() = listOf(
     DockDestination("overview", tr("总览", "Home"), Icons.Filled.Dashboard),
     DockDestination("webdav", "WebDAV", Icons.Filled.Http, ProtocolType.WEBDAV),
     DockDestination("ftp", "FTP", Icons.Filled.FolderOpen, ProtocolType.FTP),
-    DockDestination("smb", "SMB", Icons.Filled.Lan, ProtocolType.SMB),
     DockDestination("logs", tr("日志", "Logs"), Icons.Filled.ReceiptLong),
     DockDestination("settings", tr("设置", "Settings"), Icons.Filled.Settings)
 )
@@ -167,83 +167,93 @@ fun CloudDockApp(
     val current = destinations.firstOrNull { destination -> backStack?.destination?.hierarchy?.any { it.route == destination.route } == true } ?: destinations.first()
     val snackbar = remember { SnackbarHostState() }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(current.label, fontWeight = FontWeight.SemiBold)
-                        Text("CloudDock", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent),
-                actions = {
-                    val running = servers.count { it.runtime.state == ServerState.RUNNING }
-                    Surface(shape = CircleShape, color = if (running > 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh) {
-                        Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(if (running > 0) Color(0xFF1B8A5A) else MaterialTheme.colorScheme.outline))
-                            Spacer(Modifier.width(7.dp))
-                            Text(tr("$running 运行中", "$running running"), style = MaterialTheme.typography.labelMedium)
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.surface,
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(current.label, fontWeight = FontWeight.SemiBold)
+                            Text("CloudDock", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                }
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            CloudDock(
-                destinations = destinations,
-                selected = current,
-                onSelect = { destination ->
-                    if (destination.route == "overview") {
-                        if (!navController.popBackStack("overview", inclusive = false) && current.route != "overview") {
-                            navController.navigate("overview") { launchSingleTop = true }
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent),
+                    actions = {
+                        val running = servers.count { it.runtime.state == ServerState.RUNNING }
+                        Surface(shape = CircleShape, color = if (running > 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(if (running > 0) Color(0xFF1B8A5A) else MaterialTheme.colorScheme.outline))
+                                Spacer(Modifier.width(7.dp))
+                                Text(tr("$running 运行中", "$running running"), style = MaterialTheme.typography.labelMedium)
+                            }
                         }
-                    } else if (destination.route != current.route) {
-                        navController.navigate(destination.route) {
-                            popUpTo("overview") { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
+                        Spacer(Modifier.width(12.dp))
                     }
-                }
-            )
-        }
-    ) { padding ->
-        NavHost(navController, startDestination = "overview", modifier = Modifier.padding(padding)) {
-            composable("overview") {
-                OverviewScreen(servers, onOpen = { navController.navigate(it.name.lowercase()) }, onToggle = serverViewModel::setRunning)
-            }
-            ProtocolType.entries.forEach { protocol ->
-                composable(protocol.name.lowercase()) {
-                    val snapshot = servers.first { it.config.protocol == protocol }
-                    ProtocolScreen(snapshot, serverViewModel::setRunning) {
-                        serverViewModel.update(it)
-                        snackbar.showSnackbar(tr("${it.protocol.title} 配置已保存", "${it.protocol.title} settings saved"))
-                    }
-                }
-            }
-            composable("logs") { LogsScreen(logs, serverViewModel::clearLogs) }
-            composable("settings") {
-                SettingsScreen(
-                    servers = servers,
-                    dynamicColor = dynamicColor,
-                    darkMode = darkMode,
-                    onDynamicColorChange = onDynamicColorChange,
-                    onDarkModeChange = onDarkModeChange,
-                    onToggle = serverViewModel::setRunning
+                )
+            },
+            snackbarHost = {
+                SnackbarHost(
+                    snackbar,
+                    Modifier.navigationBarsPadding().padding(bottom = DockContentClearance)
                 )
             }
+        ) { padding ->
+            NavHost(
+                navController,
+                startDestination = "overview",
+                modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())
+            ) {
+                composable("overview") {
+                    OverviewScreen(servers, onOpen = { navController.navigate(it.name.lowercase()) }, onToggle = serverViewModel::setRunning)
+                }
+                ProtocolType.entries.forEach { protocol ->
+                    composable(protocol.name.lowercase()) {
+                        val snapshot = servers.first { it.config.protocol == protocol }
+                        ProtocolScreen(snapshot, serverViewModel::setRunning) {
+                            serverViewModel.update(it)
+                            snackbar.showSnackbar(tr("${it.protocol.title} 配置已保存", "${it.protocol.title} settings saved"))
+                        }
+                    }
+                }
+                composable("logs") { LogsScreen(logs, serverViewModel::clearLogs) }
+                composable("settings") {
+                    SettingsScreen(
+                        servers = servers,
+                        dynamicColor = dynamicColor,
+                        darkMode = darkMode,
+                        onDynamicColorChange = onDynamicColorChange,
+                        onDarkModeChange = onDarkModeChange,
+                        onToggle = serverViewModel::setRunning
+                    )
+                }
+            }
         }
+        CloudDock(
+            destinations = destinations,
+            selected = current,
+            onSelect = { destination ->
+                if (destination.route == "overview") {
+                    if (!navController.popBackStack("overview", inclusive = false) && current.route != "overview") {
+                        navController.navigate("overview") { launchSingleTop = true }
+                    }
+                } else if (destination.route != current.route) {
+                    navController.navigate(destination.route) {
+                        popUpTo("overview") { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+            },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
     }
 }
 
 @Composable
-private fun CloudDock(destinations: List<DockDestination>, selected: DockDestination, onSelect: (DockDestination) -> Unit) {
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+private fun CloudDock(destinations: List<DockDestination>, selected: DockDestination, onSelect: (DockDestination) -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
@@ -269,13 +279,21 @@ private fun CloudDock(destinations: List<DockDestination>, selected: DockDestina
 }
 
 @Composable
+private fun dockContentPadding() = PaddingValues(
+    start = 20.dp,
+    top = 8.dp,
+    end = 20.dp,
+    bottom = DockContentClearance + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+)
+
+@Composable
 private fun OverviewScreen(servers: List<ServerSnapshot>, onOpen: (ProtocolType) -> Unit, onToggle: (ProtocolType, Boolean) -> Unit) {
     val running = servers.count { it.runtime.state == ServerState.RUNNING }
     val connections = servers.sumOf { it.runtime.connections }
     val traffic = servers.sumOf { it.runtime.bytesUploaded + it.runtime.bytesDownloaded }
     val addresses by rememberDeviceAddresses()
     val clipboard = LocalClipboardManager.current
-    LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    LazyColumn(contentPadding = dockContentPadding(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item {
             Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                 Column(Modifier.fillMaxWidth().padding(24.dp)) {
@@ -301,17 +319,7 @@ private fun OverviewScreen(servers: List<ServerSnapshot>, onOpen: (ProtocolType)
         item { SectionTitle(tr("设备地址", "Device addresses"), tr("当前设备所有可用网络接口", "All available network interfaces")) }
         item { DeviceAddressesCard(addresses) { clipboard.setText(AnnotatedString(it)) } }
         item { SectionTitle(tr("服务器", "Servers"), tr("独立启停，可同时运行", "Run each protocol independently or together")) }
-        item {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(280.dp),
-                modifier = Modifier.fillMaxWidth().height(if (servers.size > 2) 430.dp else 220.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                userScrollEnabled = false
-            ) {
-                items(servers, key = { it.config.protocol }) { ServerCard(it, onOpen, onToggle) }
-            }
-        }
+        items(servers, key = { it.config.protocol }) { ServerCard(it, onOpen, onToggle) }
         item { SectionTitle(tr("活动", "Activity"), tr("实时连接与传输概况", "Live connections and transfer summary")) }
         item {
             Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -418,8 +426,8 @@ private fun ProtocolScreen(snapshot: ServerSnapshot, onToggle: (ProtocolType, Bo
     var rootAvailable by remember { mutableStateOf<Boolean?>(null) }
     var rootPathValid by remember { mutableStateOf<Boolean?>(null) }
     var saved by remember { mutableStateOf(false) }
-    val usesDirectPath = draft.useRootAccess || (draft.protocol == ProtocolType.FTP && draft.ftpIsolationMode != FtpIsolationMode.BUILTIN)
-    val requiresRoot = draft.useRootAccess || (draft.protocol == ProtocolType.FTP && draft.ftpIsolationMode == FtpIsolationMode.CHROOT)
+    val usesDirectPath = draft.useRootAccess
+    val requiresRoot = draft.useRootAccess
     val deviceAddresses by rememberDeviceAddresses()
     val accessAddresses = remember(deviceAddresses, draft.protocol, draft.port) {
         (deviceAddresses.ifEmpty { listOf(DeviceAddress("loopback", tr("本机", "Localhost"), "127.0.0.1", false)) })
@@ -442,7 +450,7 @@ private fun ProtocolScreen(snapshot: ServerSnapshot, onToggle: (ProtocolType, Bo
         } else null
     }
 
-    LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 26.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    LazyColumn(contentPadding = dockContentPadding(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item {
             Surface(shape = RoundedCornerShape(26.dp), color = if (snapshot.runtime.state == ServerState.RUNNING) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Column(Modifier.fillMaxWidth().padding(22.dp)) {
@@ -501,7 +509,7 @@ private fun ProtocolScreen(snapshot: ServerSnapshot, onToggle: (ProtocolType, Bo
                         value = draft.rootUri,
                         onValueChange = { draft = draft.copy(rootUri = it) },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text(if (draft.ftpIsolationMode == FtpIsolationMode.BUILTIN) tr("Root 根目录", "Root directory") else tr("隔离环境根目录", "Isolated root directory")) },
+                        label = { Text(tr("Root 根目录", "Root directory")) },
                         supportingText = {
                             Text(when {
                                 requiresRoot && rootAvailable == false -> tr("未获得 su 授权", "su permission was not granted")
@@ -522,74 +530,26 @@ private fun ProtocolScreen(snapshot: ServerSnapshot, onToggle: (ProtocolType, Bo
                 }
             }
         }
-        if (draft.protocol == ProtocolType.FTP) {
-            item { SectionTitle(tr("FTP 隔离后端", "FTP isolation backend"), tr("使用内置服务、chroot 或 proot", "Use the built-in server, chroot, or proot")) }
-            item {
-                ConfigCard {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FtpIsolationMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = draft.ftpIsolationMode == mode,
-                                onClick = {
-                                    draft = draft.copy(
-                                        ftpIsolationMode = mode,
-                                        rootUri = if (mode != FtpIsolationMode.BUILTIN && !draft.rootUri.startsWith('/')) "/" else draft.rootUri
-                                    )
-                                },
-                                label = { Text(when (mode) { FtpIsolationMode.BUILTIN -> tr("内置", "Built-in"); FtpIsolationMode.CHROOT -> "chroot"; FtpIsolationMode.PROOT -> "proot" }) }
-                            )
-                        }
-                    }
-                    Text(
-                        when (draft.ftpIsolationMode) {
-                            FtpIsolationMode.BUILTIN -> tr("使用 Kotlin 内置 FTP 控制服务", "Use the built-in Kotlin FTP control server")
-                            FtpIsolationMode.CHROOT -> tr("通过 Root chroot 启动隔离环境内的 BusyBox FTP", "Run BusyBox FTP inside a Root chroot")
-                            FtpIsolationMode.PROOT -> tr("通过 proot rootfs 启动 BusyBox FTP；端口 21 仍需要 Root", "Run BusyBox FTP inside a proot rootfs; port 21 still requires Root")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (draft.ftpIsolationMode == FtpIsolationMode.PROOT) {
-                        OutlinedTextField(
-                            draft.prootExecutable,
-                            { draft = draft.copy(prootExecutable = it) },
-                            Modifier.fillMaxWidth(),
-                            label = { Text(tr("proot 可执行文件", "proot executable")) },
-                            singleLine = true
-                        )
-                    }
-                    if (draft.ftpIsolationMode != FtpIsolationMode.BUILTIN) {
-                        OutlinedTextField(
-                            draft.ftpDaemonExecutable,
-                            { draft = draft.copy(ftpDaemonExecutable = it) },
-                            Modifier.fillMaxWidth(),
-                            label = { Text(tr("rootfs 内 BusyBox 路径", "BusyBox path inside rootfs")) },
-                            supportingText = { Text(tr("BusyBox 必须包含 tcpsvd 和 ftpd applet", "BusyBox must include the tcpsvd and ftpd applets")) },
-                            singleLine = true
-                        )
-                    }
-                }
-            }
-        }
         item { SectionTitle(tr("访问凭据", "Credentials"), tr("为局域网客户端设置身份验证", "Configure authentication for network clients")) }
         item {
             ConfigCard {
-                val builtInAuthentication = draft.protocol != ProtocolType.FTP || draft.ftpIsolationMode == FtpIsolationMode.BUILTIN
-                if (!builtInAuthentication) {
-                    Text(
-                        tr("隔离后端使用 rootfs 内的 /etc/passwd 账户；此处凭据仅供内置后端使用", "Isolated backends use accounts from /etc/passwd inside the rootfs; these credentials apply only to the built-in backend"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedTextField(draft.username, { draft = draft.copy(username = it) }, Modifier.fillMaxWidth(), label = { Text(tr("用户名", "Username")) }, leadingIcon = { Icon(Icons.Filled.Key, null) }, singleLine = true, enabled = builtInAuthentication && !draft.allowAnonymous)
+                OutlinedTextField(
+                    draft.username,
+                    { draft = draft.copy(username = it) },
+                    Modifier.fillMaxWidth(),
+                    label = { Text(tr("用户名", "Username")) },
+                    leadingIcon = { Icon(Icons.Filled.Key, null) },
+                    singleLine = true,
+                    enabled = !draft.allowAnonymous
+                )
                 OutlinedTextField(
                     draft.password, { draft = draft.copy(password = it) }, Modifier.fillMaxWidth(), label = { Text(tr("密码", "Password")) },
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = { IconButton({ passwordVisible = !passwordVisible }) { Icon(if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, tr("显示密码", "Show password")) } },
-                    singleLine = true, enabled = builtInAuthentication && !draft.allowAnonymous
+                    singleLine = true,
+                    enabled = !draft.allowAnonymous
                 )
-                SettingToggle(tr("允许匿名访问", "Anonymous access"), tr("无需用户名和密码即可连接", "Connect without a username or password"), Icons.Filled.MoreHoriz, draft.allowAnonymous, enabled = builtInAuthentication) { draft = draft.copy(allowAnonymous = it) }
+                SettingToggle(tr("允许匿名访问", "Anonymous access"), tr("无需用户名和密码即可连接", "Connect without a username or password"), Icons.Filled.MoreHoriz, draft.allowAnonymous) { draft = draft.copy(allowAnonymous = it) }
             }
         }
         item { SectionTitle(tr("服务选项", "Service options"), tr("控制写入权限与恢复行为", "Control write access and recovery")) }
@@ -621,10 +581,10 @@ private fun ProtocolScreen(snapshot: ServerSnapshot, onToggle: (ProtocolType, Bo
 private fun LogsScreen(logs: List<ServerLog>, onClear: () -> Unit) {
     var filter by rememberSaveable { mutableStateOf("ALL") }
     val filtered = logs.filter { filter == "ALL" || it.protocol?.name == filter }
-    val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val timeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 26.dp),
+        contentPadding = dockContentPadding(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
@@ -711,7 +671,7 @@ private fun SettingsScreen(
     onDarkModeChange: (Boolean) -> Unit,
     onToggle: (ProtocolType, Boolean) -> Unit
 ) {
-    LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    LazyColumn(contentPadding = dockContentPadding(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item { SectionTitle(tr("外观", "Appearance"), tr("Material You 个性化", "Material You personalization")) }
         item { ConfigCard {
             SettingToggle(
@@ -776,19 +736,16 @@ private fun statusLabel(state: ServerState) = when (state) {
 private fun protocolIcon(protocol: ProtocolType) = when (protocol) {
     ProtocolType.WEBDAV -> Icons.Filled.Http
     ProtocolType.FTP -> Icons.Filled.FolderOpen
-    ProtocolType.SMB -> Icons.Filled.Lan
 }
 
 private fun protocolColor(protocol: ProtocolType) = when (protocol) {
     ProtocolType.WEBDAV -> Color(0xFF006C4C)
     ProtocolType.FTP -> Color(0xFF9A4520)
-    ProtocolType.SMB -> Color(0xFF3E5F90)
 }
 
 private fun scheme(protocol: ProtocolType) = when (protocol) {
     ProtocolType.WEBDAV -> "http"
     ProtocolType.FTP -> "ftp"
-    ProtocolType.SMB -> "smb"
 }
 
 private fun formatBytes(bytes: Long): String = when {

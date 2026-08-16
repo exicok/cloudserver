@@ -53,20 +53,6 @@ object RootAccess {
         )
     }
 
-    suspend fun canExecute(path: String, asRoot: Boolean): Boolean {
-        if (!path.startsWith('/')) return false
-        return if (asRoot) execute("test -x ${shellQuote(path)}").success
-        else withContext(Dispatchers.IO) { java.io.File(path).canExecute() }
-    }
-
-    suspend fun startCommand(command: String, asRoot: Boolean): Process? = withContext(Dispatchers.IO) {
-        runCatching {
-            ProcessBuilder(if (asRoot) listOf("su", "-c", "exec $command") else listOf("sh", "-c", "exec $command"))
-                .redirectErrorStream(true)
-                .start()
-        }.getOrNull()
-    }
-
     private suspend fun execute(command: String, timeoutSeconds: Long = 5): Result = withContext(Dispatchers.IO) {
         runCatching {
             val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
@@ -77,7 +63,7 @@ object RootAccess {
         }.getOrElse { Result(false, "") }
     }
 
-    fun shellQuote(value: String) = "'${value.replace("'", "'\\''")}'"
+    private fun shellQuote(value: String) = "'${value.replace("'", "'\\''")}'"
 
     private data class Result(val success: Boolean, val output: String)
 }

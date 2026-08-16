@@ -25,11 +25,12 @@ import kotlinx.coroutines.runBlocking
 
 class ServerForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val engines: Map<ProtocolType, ProtocolEngine> = mapOf(
-        ProtocolType.WEBDAV to WebDavEngine(),
-        ProtocolType.FTP to FtpEngine(),
-        ProtocolType.SMB to SmbEngine()
-    )
+    private val engines: Map<ProtocolType, ProtocolEngine> by lazy(LazyThreadSafetyMode.NONE) {
+        mapOf(
+            ProtocolType.WEBDAV to WebDavEngine(this),
+            ProtocolType.FTP to FtpEngine(this)
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -56,7 +57,16 @@ class ServerForegroundService : Service() {
     }
 
     private suspend fun startConfigured(config: ServerConfig) {
-        if (config.useRootAccess && !RootAccess.validateDirectory(config.rootUri)) {
+        if (!config.useRootAccess && SharedFileTree(this, config.rootUri).resolve("/") == null) {
+            val message = if (android.os.LocaleList.getAdjustedDefault()[0].language.startsWith("zh")) "请先选择一个可读取的共享目录" else "Choose a readable shared directory first"
+            ServerRuntimeRegistry.update(config.protocol) {
+                it.copy(state = ServerState.ERROR, error = message)
+            }
+            ServerRuntimeRegistry.log(config.protocol, message, LogLevel.ERROR)
+            return
+        }
+        val rootPathValid = !config.useRootAccess || RootAccess.validateDirectory(config.rootUri)
+        if (!rootPathValid) {
             val message = if (android.os.LocaleList.getAdjustedDefault()[0].language.startsWith("zh")) "Root 目录不可用：${config.rootUri}" else "Root directory is unavailable: ${config.rootUri}"
             ServerRuntimeRegistry.update(config.protocol) {
                 it.copy(state = ServerState.ERROR, error = message)
