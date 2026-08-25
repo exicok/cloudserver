@@ -28,7 +28,8 @@ class ServerForegroundService : Service() {
     private val engines: Map<ProtocolType, ProtocolEngine> by lazy(LazyThreadSafetyMode.NONE) {
         mapOf(
             ProtocolType.WEBDAV to WebDavEngine(this),
-            ProtocolType.FTP to FtpEngine(this)
+            ProtocolType.FTP to FtpEngine(this),
+            ProtocolType.SMB to SmbEngine(this)
         )
     }
 

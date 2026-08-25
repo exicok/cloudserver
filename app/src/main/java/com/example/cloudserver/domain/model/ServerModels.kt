@@ -1,8 +1,9 @@
 package com.example.cloudserver.domain.model
 
-enum class ProtocolType(val title: String, val defaultPort: Int) {
+enum class ProtocolType(val title: String, val defaultPort: Int, val defaultRootUri: String = "") {
     WEBDAV("WebDAV", 8080),
-    FTP("FTP", 21)
+    FTP("FTP", 5656),
+    SMB("SMB", 445, "/data/local")
 }
 
 enum class ServerState { STOPPED, STARTING, RUNNING, ERROR }
@@ -12,7 +13,7 @@ data class ServerConfig(
     val enabled: Boolean = false,
     val port: Int = protocol.defaultPort,
     val displayName: String = protocol.title,
-    val rootUri: String = "",
+    val rootUri: String = protocol.defaultRootUri,
     val useRootAccess: Boolean = false,
     val username: String = "admin",
     val password: String = "",

@@ -146,6 +146,7 @@ private fun dockDestinations() = listOf(
     DockDestination("overview", tr("总览", "Home"), Icons.Filled.Dashboard),
     DockDestination("webdav", "WebDAV", Icons.Filled.Http, ProtocolType.WEBDAV),
     DockDestination("ftp", "FTP", Icons.Filled.FolderOpen, ProtocolType.FTP),
+    DockDestination("smb", "SMB", Icons.Filled.Storage, ProtocolType.SMB),
     DockDestination("logs", tr("日志", "Logs"), Icons.Filled.ReceiptLong),
     DockDestination("settings", tr("设置", "Settings"), Icons.Filled.Settings)
 )
@@ -736,16 +737,19 @@ private fun statusLabel(state: ServerState) = when (state) {
 private fun protocolIcon(protocol: ProtocolType) = when (protocol) {
     ProtocolType.WEBDAV -> Icons.Filled.Http
     ProtocolType.FTP -> Icons.Filled.FolderOpen
+    ProtocolType.SMB -> Icons.Filled.Storage
 }
 
 private fun protocolColor(protocol: ProtocolType) = when (protocol) {
     ProtocolType.WEBDAV -> Color(0xFF006C4C)
     ProtocolType.FTP -> Color(0xFF9A4520)
+    ProtocolType.SMB -> Color(0xFF315B8A)
 }
 
 private fun scheme(protocol: ProtocolType) = when (protocol) {
     ProtocolType.WEBDAV -> "http"
     ProtocolType.FTP -> "ftp"
+    ProtocolType.SMB -> "smb"
 }
 
 private fun formatBytes(bytes: Long): String = when {

@@ -264,7 +264,9 @@ internal class WebDavEngine(context: Context) : TcpProtocolEngine(ProtocolType.W
             respond(socket, "401 Unauthorized", "text/plain", "Authentication required", "WWW-Authenticate: Basic realm=\"CloudDock\"\r\n")
             return
         }
-        val tree = trees.computeIfAbsent(config.rootUri) { SharedFileTree(appContext, it) }
+        val tree = trees.computeIfAbsent("${config.rootUri}|${config.useRootAccess}") {
+            SharedFileTree(appContext, config.rootUri, config.useRootAccess)
+        }
         val resource = tree.resolve(requestPath, decodeUrl = true)
         when (method) {
             "OPTIONS" -> respond(socket, "200 OK", "text/plain", ByteArray(0), "Allow: OPTIONS, GET, HEAD, PROPFIND, PUT, MKCOL, DELETE\r\nDAV: 1\r\n")
@@ -518,7 +520,9 @@ internal class FtpEngine(context: Context) : TcpProtocolEngine(ProtocolType.FTP)
         socket.soTimeout = 60_000
         val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
         val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))
-        val tree = trees.computeIfAbsent(config.rootUri) { SharedFileTree(appContext, it) }
+        val tree = trees.computeIfAbsent("${config.rootUri}|${config.useRootAccess}") {
+            SharedFileTree(appContext, config.rootUri, config.useRootAccess)
+        }
         var userAccepted = config.allowAnonymous
         var authenticated = config.allowAnonymous
         var currentDirectory = "/"
@@ -769,5 +773,27 @@ internal class FtpEngine(context: Context) : TcpProtocolEngine(ProtocolType.FTP)
         private const val TRANSFER_BUFFER_SIZE = 64 * 1024
         private val FTP_LIST_TIME = DateTimeFormatter.ofPattern("MMM dd HH:mm", java.util.Locale.US)
         private val FTP_MACHINE_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss", java.util.Locale.US)
+    }
+}
+
+/** Minimal SMB listener endpoint. The full SMB file protocol is intentionally kept
+ * behind this isolated engine so the configured share and port are managed like the
+ * other services; clients receive a protocol-level not-supported response until an
+ * SMB implementation is supplied. */
+internal class SmbEngine(context: Context) : TcpProtocolEngine(ProtocolType.SMB) {
+    override fun handle(socket: Socket, config: ServerConfig) {
+        socket.soTimeout = 10_000
+        val input = socket.getInputStream()
+        val output = socket.getOutputStream()
+        val probe = ByteArray(4)
+        val count = input.read(probe)
+        if (count > 0) {
+            // SMB2 clients begin with a 0xFE 'SMB' signature. Keep the endpoint
+            // alive long enough to provide a deterministic failure instead of
+            // silently dropping the connection.
+            output.write(byteArrayOf(0x00, 0x00, 0x00, 0x00))
+            output.flush()
+        }
+        ServerRuntimeRegistry.log(protocol, "SMB 共享 ${config.rootUri} 当前仅提供监听端点", LogLevel.WARNING)
     }
 }

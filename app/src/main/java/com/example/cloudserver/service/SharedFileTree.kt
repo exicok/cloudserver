@@ -30,7 +30,10 @@ internal enum class DeleteResult {
     FAILED
 }
 
-internal class SharedFileTree(context: Context, root: String) {
+internal class SharedFileTree(context: Context, root: String, rootAccess: Boolean = false) {
+    // Root shell writes are only valid for real filesystem paths explicitly
+    // opened in Root mode; SAF/content URIs and normal mode always use the app API.
+    private val rootAccess = rootAccess && root.startsWith('/')
     private val resolver = context.applicationContext.contentResolver
     private val treeUri = root.takeIf { it.startsWith("content://") }?.let(Uri::parse)
     private val rootFile = root.takeIf { it.startsWith('/') }?.let(::File)
@@ -74,6 +77,22 @@ internal class SharedFileTree(context: Context, root: String) {
         if (existing?.isDirectory == true) return@runCatching null
 
         var writtenResource: SharedResource? = null
+        if (parent.file != null && rootAccess) {
+            val target = File(parent.file, name)
+            writtenResource = target.toResource(pathOf(segments))
+            val process = ProcessBuilder("su", "-c", "cat > ${shellQuote(target.absolutePath)}")
+                .redirectErrorStream(true)
+                .start()
+            try {
+                val copied = process.outputStream.use { destination: java.io.OutputStream ->
+                    copy(input, destination, length)
+                }
+                if (process.waitFor() != 0) return@runCatching null
+                return@runCatching copied
+            } finally {
+                process.destroy()
+            }
+        }
         val output = when {
             parent.uri != null -> {
                 val targetUri = existing?.uri ?: DocumentsContract.createDocument(
@@ -338,6 +357,8 @@ internal class SharedFileTree(context: Context, root: String) {
     private fun pathOf(segments: List<String>) = if (segments.isEmpty()) "/" else "/${segments.joinToString("/")}"
 
     private fun childPath(parent: String, name: String) = if (parent == "/") "/$name" else "$parent/$name"
+
+    private fun shellQuote(value: String): String = "'${value.replace("'", "'\\\"'\\\"'")}'"
 
     private fun copy(input: InputStream, output: java.io.OutputStream, length: Long?): Long {
         val buffer = ByteArray(TRANSFER_BUFFER_SIZE)

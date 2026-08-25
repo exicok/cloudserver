@@ -72,7 +72,7 @@ interface ServerConfigDao {
     suspend fun insertDefaults(configs: List<ServerConfigEntity>)
 }
 
-@Database(entities = [ServerConfigEntity::class], version = 5, exportSchema = false)
+@Database(entities = [ServerConfigEntity::class], version = 6, exportSchema = false)
 abstract class ServerDatabase : RoomDatabase() {
     abstract fun serverConfigDao(): ServerConfigDao
 
@@ -84,7 +84,7 @@ abstract class ServerDatabase : RoomDatabase() {
                 context.applicationContext,
                 ServerDatabase::class.java,
                 "cloud_dock.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { instance = it }
         }
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -110,6 +110,13 @@ abstract class ServerDatabase : RoomDatabase() {
 
         private val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM server_configs WHERE protocol = 'SMB'")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("UPDATE server_configs SET port = 5656 WHERE protocol = 'FTP' AND port = 21")
                 db.execSQL("DELETE FROM server_configs WHERE protocol = 'SMB'")
             }
         }
