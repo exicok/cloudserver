@@ -1,5 +1,6 @@
 package com.example.cloudserver.presentation
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +13,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +39,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Dashboard
@@ -90,6 +95,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -126,9 +132,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class DockDestination(val route: String, val label: String, val icon: ImageVector, val protocol: ProtocolType? = null)
+private data class DockDestination(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val protocol: ProtocolType? = null,
+    val subPage: Boolean = false
+)
 
 private data class DeviceAddress(
     val interfaceName: String,
@@ -151,6 +164,10 @@ private fun dockDestinations() = listOf(
     DockDestination("settings", tr("设置", "Settings"), Icons.Filled.Settings)
 )
 
+private fun subDestinations() = listOf(
+    DockDestination("libraries", tr("引用库", "Libraries"), Icons.Filled.Code, subPage = true)
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CloudDockApp(
@@ -165,8 +182,17 @@ fun CloudDockApp(
     val destinations = dockDestinations()
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
-    val current = destinations.firstOrNull { destination -> backStack?.destination?.hierarchy?.any { it.route == destination.route } == true } ?: destinations.first()
+    val current = (destinations + subDestinations()).firstOrNull { destination -> backStack?.destination?.hierarchy?.any { it.route == destination.route } == true } ?: destinations.first()
     val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val uiScope = rememberCoroutineScope()
+    val openLibraryLink: (String) -> Unit = { url ->
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure {
+            clipboard.setText(AnnotatedString(url))
+            uiScope.launch { snackbar.showSnackbar(tr("没有可用的浏览器，链接已复制", "No browser available. Link copied")) }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -178,6 +204,13 @@ fun CloudDockApp(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(current.label, fontWeight = FontWeight.SemiBold)
                             Text("CloudDock", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    navigationIcon = {
+                        if (current.subPage) {
+                            IconButton(onClick = { navController.popBackStack() }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("返回", "Back"))
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent),
@@ -226,9 +259,11 @@ fun CloudDockApp(
                         darkMode = darkMode,
                         onDynamicColorChange = onDynamicColorChange,
                         onDarkModeChange = onDarkModeChange,
-                        onToggle = serverViewModel::setRunning
+                        onToggle = serverViewModel::setRunning,
+                        onOpenLibraries = { navController.navigate("libraries") }
                     )
                 }
+                composable("libraries") { LibrariesScreen(openLibraryLink) }
             }
         }
         CloudDock(
@@ -670,7 +705,8 @@ private fun SettingsScreen(
     darkMode: Boolean,
     onDynamicColorChange: (Boolean) -> Unit,
     onDarkModeChange: (Boolean) -> Unit,
-    onToggle: (ProtocolType, Boolean) -> Unit
+    onToggle: (ProtocolType, Boolean) -> Unit,
+    onOpenLibraries: () -> Unit
 ) {
     LazyColumn(contentPadding = dockContentPadding(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item { SectionTitle(tr("外观", "Appearance"), tr("Material You 个性化", "Material You personalization")) }
@@ -704,9 +740,73 @@ private fun SettingsScreen(
                 ListItem(headlineContent = { Text("CloudDock") }, supportingContent = { Text(tr("多协议文件服务器 · 版本 1.0.0", "Multi-protocol file server · Version 1.0.0")) }, leadingContent = { Icon(Icons.Filled.Storage, null) })
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 ListItem(headlineContent = { Text("Android 10+") }, supportingContent = { Text(tr("前台服务 · WorkManager · Room", "Foreground service · WorkManager · Room")) }, leadingContent = { Icon(Icons.Outlined.Info, null) })
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                ListItem(
+                    modifier = Modifier.clickable(onClickLabel = tr("查看引用库", "View libraries")) { onOpenLibraries() },
+                    headlineContent = { Text(tr("引用库", "Referenced libraries")) },
+                    supportingContent = { Text(tr("查看 ${referencedLibraries.size} 个第三方组件及其许可证", "View ${referencedLibraries.size} third-party components and their licenses")) },
+                    leadingContent = { Icon(Icons.Filled.Code, null) },
+                    trailingContent = { Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.outline) }
+                )
             }
         } }
     }
+}
+
+@Composable
+private fun LibrariesScreen(onOpen: (String) -> Unit) {
+    LazyColumn(contentPadding = dockContentPadding(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        item {
+            Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                Row(Modifier.fillMaxWidth().padding(22.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Code, null, Modifier.size(26.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("引用库", "Referenced libraries"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(tr("CloudDock 依赖 ${referencedLibraries.size} 个第三方组件，各自遵循上游许可证", "CloudDock relies on ${referencedLibraries.size} third-party components, each under its upstream license"), color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f))
+                    }
+                }
+            }
+        }
+        referencedLibrarySections().forEach { (category, libraries) ->
+            item { val (title, subtitle) = libraryCategoryLabel(category); SectionTitle(title, subtitle) }
+            items(libraries, key = { it.artifact }) { LibraryRow(it, onOpen) }
+        }
+        item {
+            Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Info, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
+                    Spacer(Modifier.width(12.dp))
+                    Text(tr("点击组件可在浏览器中打开主页 · CloudDock 自身以 GPL-3.0 分发", "Tap a component to open its homepage · CloudDock itself is distributed under GPL-3.0"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryRow(library: ReferencedLibrary, onOpen: (String) -> Unit) {
+    Surface(onClick = { onOpen(library.homepage) }, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(library.name, fontWeight = FontWeight.Medium)
+                Text(tr(library.descriptionZh, library.descriptionEn), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${library.artifact} · ${library.version}", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(12.dp))
+            Surface(shape = RoundedCornerShape(11.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                Text(library.license, Modifier.padding(horizontal = 9.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+private fun libraryCategoryLabel(category: LibraryCategory): Pair<String, String> = when (category) {
+    LibraryCategory.UI -> tr("界面框架", "Interface") to tr("Compose 与 Material You", "Compose and Material You")
+    LibraryCategory.RUNTIME -> tr("运行时能力", "Runtime") to tr("生命周期、任务与系统兼容", "Lifecycle, jobs and platform compatibility")
+    LibraryCategory.DATA -> tr("数据持久化", "Data") to tr("Room 与 SQLite", "Room and SQLite")
+    LibraryCategory.TOOLING -> tr("构建工具链", "Build toolchain") to tr("仅构建期使用，不随 APK 分发", "Build-time only, not shipped in the APK")
+    LibraryCategory.TESTING -> tr("测试框架", "Testing") to tr("仅用于自动化测试", "Used for automated tests only")
 }
 
 @Composable
