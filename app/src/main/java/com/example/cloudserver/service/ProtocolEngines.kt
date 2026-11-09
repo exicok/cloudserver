@@ -32,18 +32,23 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-private fun runtimeText(zh: String, en: String): String =
+internal fun runtimeText(zh: String, en: String): String =
     if (android.os.LocaleList.getAdjustedDefault()[0].language.startsWith("zh")) zh else en
 
 internal interface ProtocolEngine {
     val protocol: ProtocolType
     suspend fun start(config: ServerConfig)
     suspend fun stop()
+
+    /** Re-establishes whatever the kernel may have dropped underneath a running listener. */
+    suspend fun restoreBindings()
 }
 
 internal abstract class TcpProtocolEngine(
+    context: Context,
     final override val protocol: ProtocolType
 ) : ProtocolEngine {
+    protected val appContext = context.applicationContext
     private var scope: CoroutineScope? = null
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
@@ -155,6 +160,7 @@ internal abstract class TcpProtocolEngine(
 
     protected fun recordOutboundFile(path: String, bytes: Long, startedAtNanos: Long) {
         val total = outboundBytes.addAndGet(bytes.coerceAtLeast(0L))
+        TrafficLedger.record(appContext, bytes)
         ServerRuntimeRegistry.update(protocol) { it.copy(bytesUploaded = maxOf(it.bytesUploaded, total)) }
         ServerRuntimeRegistry.log(
             protocol,
@@ -168,6 +174,7 @@ internal abstract class TcpProtocolEngine(
 
     protected fun recordInboundFile(path: String, bytes: Long, startedAtNanos: Long) {
         val total = inboundBytes.addAndGet(bytes.coerceAtLeast(0L))
+        TrafficLedger.record(appContext, bytes)
         ServerRuntimeRegistry.update(protocol) { it.copy(bytesDownloaded = maxOf(it.bytesDownloaded, total)) }
         ServerRuntimeRegistry.log(
             protocol,
@@ -222,6 +229,24 @@ internal abstract class TcpProtocolEngine(
         const val MAX_CONCURRENT_CLIENTS = 64
     }
 
+    override suspend fun restoreBindings() {
+        val binding = forwardedPorts ?: return
+        val (external, internal) = binding
+        if (RootAccess.installPortForward(external, internal)) {
+            ServerRuntimeRegistry.log(
+                protocol,
+                runtimeText("Root 端口转发已重建 $external → $internal", "Root port forwarding rebuilt $external → $internal"),
+                LogLevel.SUCCESS
+            )
+        } else {
+            ServerRuntimeRegistry.log(
+                protocol,
+                runtimeText("Root 端口转发重建失败 $external → $internal", "Root port forwarding rebuild failed $external → $internal"),
+                LogLevel.ERROR
+            )
+        }
+    }
+
     override suspend fun stop() {
         runCatching { serverSocket?.close() }
         acceptJob?.cancel()
@@ -239,8 +264,7 @@ internal abstract class TcpProtocolEngine(
     }
 }
 
-internal class WebDavEngine(context: Context) : TcpProtocolEngine(ProtocolType.WEBDAV) {
-    private val appContext = context.applicationContext
+internal class WebDavEngine(context: Context) : TcpProtocolEngine(context, ProtocolType.WEBDAV) {
     private val trees = ConcurrentHashMap<String, SharedFileTree>()
 
     override fun handle(socket: Socket, config: ServerConfig) {
@@ -512,8 +536,7 @@ internal class WebDavEngine(context: Context) : TcpProtocolEngine(ProtocolType.W
     }
 }
 
-internal class FtpEngine(context: Context) : TcpProtocolEngine(ProtocolType.FTP) {
-    private val appContext = context.applicationContext
+internal class FtpEngine(context: Context) : TcpProtocolEngine(context, ProtocolType.FTP) {
     private val trees = ConcurrentHashMap<String, SharedFileTree>()
 
     override fun handle(socket: Socket, config: ServerConfig) {
@@ -780,7 +803,7 @@ internal class FtpEngine(context: Context) : TcpProtocolEngine(ProtocolType.FTP)
  * behind this isolated engine so the configured share and port are managed like the
  * other services; clients receive a protocol-level not-supported response until an
  * SMB implementation is supplied. */
-internal class SmbEngine(context: Context) : TcpProtocolEngine(ProtocolType.SMB) {
+internal class SmbEngine(context: Context) : TcpProtocolEngine(context, ProtocolType.SMB) {
     override fun handle(socket: Socket, config: ServerConfig) {
         socket.soTimeout = 10_000
         val input = socket.getInputStream()

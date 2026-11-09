@@ -5,6 +5,11 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 object RootAccess {
+    data class ShellResult(val success: Boolean, val output: String)
+
+    /** Runs a privileged script; callers must quote every interpolated value. */
+    suspend fun run(command: String, timeoutSeconds: Long = 5): ShellResult = execute(command, timeoutSeconds)
+
     suspend fun isAvailable(): Boolean = execute("id -u", timeoutSeconds = 15).let { it.success && it.output.trim() == "0" }
 
     suspend fun validateDirectory(path: String, asRoot: Boolean = true): Boolean {
@@ -53,17 +58,15 @@ object RootAccess {
         )
     }
 
-    private suspend fun execute(command: String, timeoutSeconds: Long = 5): Result = withContext(Dispatchers.IO) {
+    private suspend fun execute(command: String, timeoutSeconds: Long = 5): ShellResult = withContext(Dispatchers.IO) {
         runCatching {
             val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
             val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
             val output = if (finished) process.inputStream.bufferedReader().use { it.readText() } else ""
             if (!finished) process.destroyForcibly()
-            Result(finished && process.exitValue() == 0, output)
-        }.getOrElse { Result(false, "") }
+            ShellResult(finished && process.exitValue() == 0, output)
+        }.getOrElse { ShellResult(false, "") }
     }
 
     private fun shellQuote(value: String) = "'${value.replace("'", "'\\''")}'"
-
-    private data class Result(val success: Boolean, val output: String)
 }

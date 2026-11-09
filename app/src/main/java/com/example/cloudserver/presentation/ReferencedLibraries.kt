@@ -68,6 +68,16 @@ internal val referencedLibraries: List<ReferencedLibrary> = listOf(
         "调度状态同步与维护任务", "Schedules state sync and maintenance jobs", LibraryCategory.RUNTIME
     ),
     ReferencedLibrary(
+        "jCIFS NG", "eu.agno3.jcifs:jcifs-ng", "2.1.10", "LGPL-2.1",
+        "https://github.com/AGNO3/jcifs-ng",
+        "连接远程 SMB 共享并浏览、传输文件", "Connects to remote SMB shares to browse and transfer files", LibraryCategory.RUNTIME
+    ),
+    ReferencedLibrary(
+        "SLF4J API", "org.slf4j:slf4j-api", "1.7.36", "MIT",
+        "https://www.slf4j.org",
+        "jCIFS NG 使用的日志门面", "Logging facade used by jCIFS NG", LibraryCategory.RUNTIME
+    ),
+    ReferencedLibrary(
         "Room Runtime", "androidx.room:room-runtime · room-ktx", "2.8.4", APACHE,
         "https://developer.android.com/training/data-storage/room",
         "以 SQLite 保存配置与运行日志", "Stores configs and runtime logs in SQLite", LibraryCategory.DATA

@@ -19,7 +19,7 @@ class BootReceiver : BroadcastReceiver() {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             try {
                 if (ServerRepository.get(context).getAll().any { it.startOnBoot && it.enabled }) {
-                    ServerForegroundService.restore(context)
+                    runCatching { ServerForegroundService.restore(context) }
                 }
                 ServerHealthWorker.schedule(context)
             } finally {
@@ -32,7 +32,7 @@ class BootReceiver : BroadcastReceiver() {
 class ServerHealthWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val enabled = ServerRepository.get(applicationContext).getAll().any { it.enabled }
-        if (enabled) ServerForegroundService.restore(applicationContext)
+        if (enabled) runCatching { ServerForegroundService.restore(applicationContext) }
         return Result.success()
     }
 

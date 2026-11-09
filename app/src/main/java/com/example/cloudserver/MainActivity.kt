@@ -13,16 +13,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.example.cloudserver.presentation.CloudDockApp
+import com.example.cloudserver.service.LocalNetworkAccess
 import com.example.cloudserver.ui.theme.CloudserverTheme
 
 class MainActivity : ComponentActivity() {
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        requestLocalNetworkPermission()
+    }
+    private val localNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            requestLocalNetworkPermission()
         }
         setContent {
             val preferences = remember { getSharedPreferences("appearance", MODE_PRIVATE) }
@@ -43,6 +49,12 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+        }
+    }
+
+    private fun requestLocalNetworkPermission() {
+        if (LocalNetworkAccess.isRequired && !LocalNetworkAccess.isGranted(this)) {
+            localNetworkPermission.launch(LocalNetworkAccess.PERMISSION)
         }
     }
 }

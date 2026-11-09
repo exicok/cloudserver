@@ -2,6 +2,7 @@ package com.example.cloudserver.presentation
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -84,6 +86,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -112,19 +115,26 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.cloudserver.domain.model.ProtocolType
 import com.example.cloudserver.domain.model.LogLevel
+import com.example.cloudserver.domain.model.RemoteConnection
 import com.example.cloudserver.domain.model.ServerLog
 import com.example.cloudserver.domain.model.ServerConfig
 import com.example.cloudserver.domain.model.ServerSnapshot
 import com.example.cloudserver.domain.model.ServerState
+import com.example.cloudserver.service.LocalNetworkAccess
 import com.example.cloudserver.service.RootAccess
+import com.example.cloudserver.service.ServerForegroundService
+import com.example.cloudserver.service.TrafficLedger
 import java.net.Inet6Address
 import java.net.NetworkInterface
 import java.util.Collections
@@ -152,7 +162,7 @@ private data class DeviceAddress(
 
 private val DockContentClearance = 92.dp
 
-private fun tr(zh: String, en: String): String =
+internal fun tr(zh: String, en: String): String =
     if (android.os.LocaleList.getAdjustedDefault()[0].language.startsWith("zh")) zh else en
 
 private fun dockDestinations() = listOf(
@@ -160,6 +170,7 @@ private fun dockDestinations() = listOf(
     DockDestination("webdav", "WebDAV", Icons.Filled.Http, ProtocolType.WEBDAV),
     DockDestination("ftp", "FTP", Icons.Filled.FolderOpen, ProtocolType.FTP),
     DockDestination("smb", "SMB", Icons.Filled.Storage, ProtocolType.SMB),
+    DockDestination("remotes", tr("连接", "Connections"), Icons.Filled.Cloud),
     DockDestination("logs", tr("日志", "Logs"), Icons.Filled.ReceiptLong),
     DockDestination("settings", tr("设置", "Settings"), Icons.Filled.Settings)
 )
@@ -179,14 +190,63 @@ fun CloudDockApp(
 ) {
     val servers by serverViewModel.servers.collectAsState()
     val logs by serverViewModel.logs.collectAsState()
+    val remoteConnections by serverViewModel.remoteConnections.collectAsState()
     val destinations = dockDestinations()
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
-    val current = (destinations + subDestinations()).firstOrNull { destination -> backStack?.destination?.hierarchy?.any { it.route == destination.route } == true } ?: destinations.first()
+    val currentRoute = backStack?.destination?.route
+    val isConnectionSubPage = currentRoute?.startsWith("remotes/") == true
+    val current = when {
+        currentRoute?.startsWith("remotes") == true -> destinations.first { it.route == "remotes" }
+        else -> (destinations + subDestinations()).firstOrNull { destination -> backStack?.destination?.hierarchy?.any { it.route == destination.route } == true } ?: destinations.first()
+    }
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val uiScope = rememberCoroutineScope()
+    var localNetworkGranted by remember { mutableStateOf(LocalNetworkAccess.isGranted(context)) }
+    var pendingStart by remember { mutableStateOf<ProtocolType?>(null) }
+    val openAppSettings: () -> Unit = {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+            )
+        }
+    }
+    val localNetworkPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        localNetworkGranted = granted || LocalNetworkAccess.isGranted(context)
+        val waiting = pendingStart
+        pendingStart = null
+        if (localNetworkGranted) {
+            if (waiting != null) {
+                serverViewModel.setRunning(waiting, true)
+            } else {
+                servers.filter { it.config.enabled }
+                    .forEach { ServerForegroundService.setRunning(context, it.config.protocol, true) }
+            }
+        } else {
+            uiScope.launch {
+                val result = snackbar.showSnackbar(
+                    message = tr("未授予本地网络权限，局域网设备将无法连接", "Local network access was denied; devices on the LAN cannot connect"),
+                    actionLabel = tr("设置", "Settings"),
+                    withDismissAction = true
+                )
+                if (result == SnackbarResult.ActionPerformed) openAppSettings()
+            }
+        }
+    }
+    val toggleServer: (ProtocolType, Boolean) -> Unit = { protocol, running ->
+        if (running && !LocalNetworkAccess.isGranted(context)) {
+            pendingStart = protocol
+            localNetworkPermission.launch(LocalNetworkAccess.PERMISSION)
+        } else {
+            serverViewModel.setRunning(protocol, running)
+        }
+    }
+    LifecycleResumeEffect(Unit) {
+        localNetworkGranted = LocalNetworkAccess.isGranted(context)
+        onPauseOrDispose { }
+    }
     val openLibraryLink: (String) -> Unit = { url ->
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure {
             clipboard.setText(AnnotatedString(url))
@@ -207,7 +267,7 @@ fun CloudDockApp(
                         }
                     },
                     navigationIcon = {
-                        if (current.subPage) {
+                        if (current.subPage || isConnectionSubPage) {
                             IconButton(onClick = { navController.popBackStack() }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("返回", "Back"))
                             }
@@ -240,15 +300,71 @@ fun CloudDockApp(
                 modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())
             ) {
                 composable("overview") {
-                    OverviewScreen(servers, onOpen = { navController.navigate(it.name.lowercase()) }, onToggle = serverViewModel::setRunning)
+                    OverviewScreen(
+                        servers = servers,
+                        localNetworkGranted = localNetworkGranted,
+                        onRequestLocalNetwork = { localNetworkPermission.launch(LocalNetworkAccess.PERMISSION) },
+                        onOpen = { navController.navigate(it.name.lowercase()) },
+                        onToggle = toggleServer
+                    )
                 }
                 ProtocolType.entries.forEach { protocol ->
                     composable(protocol.name.lowercase()) {
                         val snapshot = servers.first { it.config.protocol == protocol }
-                        ProtocolScreen(snapshot, serverViewModel::setRunning) {
+                        ProtocolScreen(snapshot, toggleServer) {
                             serverViewModel.update(it)
                             snackbar.showSnackbar(tr("${it.protocol.title} 配置已保存", "${it.protocol.title} settings saved"))
                         }
+                    }
+                }
+                composable("remotes") {
+                    ConnectionsScreen(
+                        connections = remoteConnections,
+                        onAdd = { navController.navigate("remotes/edit/0") },
+                        onOpen = { navController.navigate("remotes/browse/${it.id}") },
+                        onEdit = { navController.navigate("remotes/edit/${it.id}") },
+                        onDelete = { serverViewModel.deleteRemote(it.id) },
+                        onMessage = { message -> uiScope.launch { snackbar.showSnackbar(message) } }
+                    )
+                }
+                composable(
+                    "remotes/edit/{id}",
+                    arguments = listOf(navArgument("id") { type = NavType.LongType })
+                ) { entry ->
+                    val id = entry.arguments?.getLong("id") ?: 0L
+                    val connection by produceState<RemoteConnection?>(
+                        initialValue = if (id == 0L) RemoteConnection() else null,
+                        id
+                    ) {
+                        if (id != 0L) value = serverViewModel.remoteConnection(id)
+                    }
+                    val initial = connection
+                    if (initial == null) {
+                        LoadingPlaceholder()
+                    } else {
+                        ConnectionEditScreen(
+                            initial = initial,
+                            onSave = { serverViewModel.saveRemote(it) },
+                            onSaved = { navController.popBackStack() }
+                        )
+                    }
+                }
+                composable(
+                    "remotes/browse/{id}",
+                    arguments = listOf(navArgument("id") { type = NavType.LongType })
+                ) { entry ->
+                    val id = entry.arguments?.getLong("id") ?: 0L
+                    val connection by produceState<RemoteConnection?>(initialValue = null, id) {
+                        value = serverViewModel.remoteConnection(id)
+                    }
+                    val active = connection
+                    if (active == null) {
+                        LoadingPlaceholder()
+                    } else {
+                        ConnectionBrowserScreen(
+                            connection = active,
+                            onMessage = { message -> uiScope.launch { snackbar.showSnackbar(message) } }
+                        )
                     }
                 }
                 composable("logs") { LogsScreen(logs, serverViewModel::clearLogs) }
@@ -259,7 +375,7 @@ fun CloudDockApp(
                         darkMode = darkMode,
                         onDynamicColorChange = onDynamicColorChange,
                         onDarkModeChange = onDarkModeChange,
-                        onToggle = serverViewModel::setRunning,
+                        onToggle = toggleServer,
                         onOpenLibraries = { navController.navigate("libraries") }
                     )
                 }
@@ -274,6 +390,8 @@ fun CloudDockApp(
                     if (!navController.popBackStack("overview", inclusive = false) && current.route != "overview") {
                         navController.navigate("overview") { launchSingleTop = true }
                     }
+                } else if (destination.route == current.route && isConnectionSubPage) {
+                    navController.popBackStack("remotes", inclusive = false)
                 } else if (destination.route != current.route) {
                     navController.navigate(destination.route) {
                         popUpTo("overview") { saveState = true }
@@ -315,7 +433,7 @@ private fun CloudDock(destinations: List<DockDestination>, selected: DockDestina
 }
 
 @Composable
-private fun dockContentPadding() = PaddingValues(
+internal fun dockContentPadding() = PaddingValues(
     start = 20.dp,
     top = 8.dp,
     end = 20.dp,
@@ -323,10 +441,17 @@ private fun dockContentPadding() = PaddingValues(
 )
 
 @Composable
-private fun OverviewScreen(servers: List<ServerSnapshot>, onOpen: (ProtocolType) -> Unit, onToggle: (ProtocolType, Boolean) -> Unit) {
+private fun OverviewScreen(
+    servers: List<ServerSnapshot>,
+    localNetworkGranted: Boolean,
+    onRequestLocalNetwork: () -> Unit,
+    onOpen: (ProtocolType) -> Unit,
+    onToggle: (ProtocolType, Boolean) -> Unit
+) {
     val running = servers.count { it.runtime.state == ServerState.RUNNING }
     val connections = servers.sumOf { it.runtime.connections }
-    val traffic = servers.sumOf { it.runtime.bytesUploaded + it.runtime.bytesDownloaded }
+    val context = LocalContext.current
+    val totalTraffic by TrafficLedger.totalFlow(context).collectAsState()
     val addresses by rememberDeviceAddresses()
     val clipboard = LocalClipboardManager.current
     LazyColumn(contentPadding = dockContentPadding(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -347,10 +472,13 @@ private fun OverviewScreen(servers: List<ServerSnapshot>, onOpen: (ProtocolType)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Metric(tr("运行服务", "Services"), "$running / ${servers.size}", Modifier.weight(1f))
                         Metric(tr("活动连接", "Connections"), "$connections", Modifier.weight(1f))
-                        Metric(tr("总流量", "Traffic"), formatBytes(traffic), Modifier.weight(1f))
+                        Metric(tr("总流量", "Traffic"), formatBytes(totalTraffic), Modifier.weight(1f))
                     }
                 }
             }
+        }
+        if (!localNetworkGranted) {
+            item { LocalNetworkPermissionCard(onRequestLocalNetwork) }
         }
         item { SectionTitle(tr("设备地址", "Device addresses"), tr("当前设备所有可用网络接口", "All available network interfaces")) }
         item { DeviceAddressesCard(addresses) { clipboard.setText(AnnotatedString(it)) } }
@@ -371,6 +499,26 @@ private fun OverviewScreen(servers: List<ServerSnapshot>, onOpen: (ProtocolType)
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LocalNetworkPermissionCard(onRequest: () -> Unit) {
+    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.errorContainer) {
+        Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Lan, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(tr("需要本地网络权限", "Local network permission required"), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(
+                    tr("Android 17 会拦截局域网流量，授权后其他设备才能连接共享服务", "Android 17 blocks LAN traffic until local network access is granted"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = onRequest) { Text(tr("授权", "Allow")) }
         }
     }
 }
@@ -682,7 +830,7 @@ private fun logColor(level: LogLevel) = when (level) {
 }
 
 @Composable
-private fun ConfigCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun ConfigCard(content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
     }
@@ -810,7 +958,7 @@ private fun libraryCategoryLabel(category: LibraryCategory): Pair<String, String
 }
 
 @Composable
-private fun SectionTitle(title: String, subtitle: String) {
+internal fun SectionTitle(title: String, subtitle: String) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -852,7 +1000,7 @@ private fun scheme(protocol: ProtocolType) = when (protocol) {
     ProtocolType.SMB -> "smb"
 }
 
-private fun formatBytes(bytes: Long): String = when {
+internal fun formatBytes(bytes: Long): String = when {
     bytes < 1_024 -> "$bytes B"
     bytes < 1_048_576 -> "%.1f KB".format(bytes / 1_024.0)
     bytes < 1_073_741_824 -> "%.1f MB".format(bytes / 1_048_576.0)

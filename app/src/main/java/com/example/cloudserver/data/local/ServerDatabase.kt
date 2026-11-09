@@ -13,6 +13,8 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.cloudserver.domain.model.ProtocolType
+import com.example.cloudserver.domain.model.RemoteConnection
+import com.example.cloudserver.domain.model.RemoteProtocolType
 import com.example.cloudserver.domain.model.ServerConfig
 import kotlinx.coroutines.flow.Flow
 
@@ -57,6 +59,63 @@ data class ServerConfigEntity(
     }
 }
 
+@Entity(tableName = "remote_connections")
+data class RemoteConnectionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val protocol: String,
+    val displayName: String,
+    val host: String,
+    val port: Int,
+    val username: String,
+    val password: String,
+    val path: String,
+    val tlsEnabled: Boolean,
+    val domain: String
+) {
+    fun toDomain() = RemoteConnection(
+        id = id,
+        protocol = RemoteProtocolType.valueOf(protocol),
+        displayName = displayName,
+        host = host,
+        port = port,
+        username = username,
+        password = password,
+        path = path,
+        tlsEnabled = tlsEnabled,
+        domain = domain
+    )
+
+    companion object {
+        fun from(connection: RemoteConnection) = RemoteConnectionEntity(
+            id = connection.id,
+            protocol = connection.protocol.name,
+            displayName = connection.displayName,
+            host = connection.host,
+            port = connection.port,
+            username = connection.username,
+            password = connection.password,
+            path = connection.path,
+            tlsEnabled = connection.tlsEnabled,
+            domain = connection.domain
+        )
+    }
+}
+
+@Dao
+interface RemoteConnectionDao {
+    @Query("SELECT * FROM remote_connections ORDER BY id")
+    fun observeAll(): Flow<List<RemoteConnectionEntity>>
+
+    @Query("SELECT * FROM remote_connections WHERE id = :id")
+    suspend fun getById(id: Long): RemoteConnectionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(connection: RemoteConnectionEntity): Long
+
+    @Query("DELETE FROM remote_connections WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
 @Dao
 interface ServerConfigDao {
     @Query("SELECT * FROM server_configs ORDER BY protocol")
@@ -72,9 +131,10 @@ interface ServerConfigDao {
     suspend fun insertDefaults(configs: List<ServerConfigEntity>)
 }
 
-@Database(entities = [ServerConfigEntity::class], version = 6, exportSchema = false)
+@Database(entities = [ServerConfigEntity::class, RemoteConnectionEntity::class], version = 8, exportSchema = false)
 abstract class ServerDatabase : RoomDatabase() {
     abstract fun serverConfigDao(): ServerConfigDao
+    abstract fun remoteConnectionDao(): RemoteConnectionDao
 
     companion object {
         @Volatile private var instance: ServerDatabase? = null
@@ -84,7 +144,10 @@ abstract class ServerDatabase : RoomDatabase() {
                 context.applicationContext,
                 ServerDatabase::class.java,
                 "cloud_dock.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { instance = it }
+            ).addMigrations(
+                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
+            ).build().also { instance = it }
         }
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -118,6 +181,77 @@ abstract class ServerDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("UPDATE server_configs SET port = 5656 WHERE protocol = 'FTP' AND port = 21")
                 db.execSQL("DELETE FROM server_configs WHERE protocol = 'SMB'")
+            }
+        }
+
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN webAdminEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN webAdminPort INTEGER NOT NULL DEFAULT 8090")
+            }
+        }
+
+        /**
+         * Drops the MySQL console options and the stored MySQL row, then creates the
+         * outgoing-connection table. The table is recreated because DROP COLUMN is not
+         * available on every supported Android SQLite version.
+         */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM server_configs WHERE protocol = 'MYSQL'")
+                db.execSQL(
+                    """
+                    CREATE TABLE server_configs_new (
+                        protocol TEXT NOT NULL PRIMARY KEY,
+                        enabled INTEGER NOT NULL,
+                        port INTEGER NOT NULL,
+                        displayName TEXT NOT NULL,
+                        rootUri TEXT NOT NULL,
+                        useRootAccess INTEGER NOT NULL,
+                        username TEXT NOT NULL,
+                        password TEXT NOT NULL,
+                        readOnly INTEGER NOT NULL,
+                        allowAnonymous INTEGER NOT NULL,
+                        startOnBoot INTEGER NOT NULL,
+                        tlsEnabled INTEGER NOT NULL,
+                        ftpIsolationMode TEXT NOT NULL,
+                        prootExecutable TEXT NOT NULL,
+                        ftpDaemonExecutable TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO server_configs_new (
+                        protocol, enabled, port, displayName, rootUri, useRootAccess, username,
+                        password, readOnly, allowAnonymous, startOnBoot, tlsEnabled,
+                        ftpIsolationMode, prootExecutable, ftpDaemonExecutable
+                    )
+                    SELECT
+                        protocol, enabled, port, displayName, rootUri, useRootAccess, username,
+                        password, readOnly, allowAnonymous, startOnBoot, tlsEnabled,
+                        ftpIsolationMode, prootExecutable, ftpDaemonExecutable
+                    FROM server_configs
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE server_configs")
+                db.execSQL("ALTER TABLE server_configs_new RENAME TO server_configs")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS remote_connections (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        protocol TEXT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        host TEXT NOT NULL,
+                        port INTEGER NOT NULL,
+                        username TEXT NOT NULL,
+                        password TEXT NOT NULL,
+                        path TEXT NOT NULL,
+                        tlsEnabled INTEGER NOT NULL,
+                        domain TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
             }
         }
     }
